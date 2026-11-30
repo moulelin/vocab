@@ -602,12 +602,18 @@ function playUrl(url, seq){ return new Promise((res,rej)=>{
   try{ AU.pause(); AU.src=url; const p=AU.play(); if(p&&p.catch) p.catch(e=>fin(false,e)); }catch(e){ fin(false,e); }
 }); }
 const dictCache={};
-async function dictUrl(w){
-  w=String(w).toLowerCase(); if(/\s/.test(w)) return null; if(w in dictCache) return dictCache[w];
-  let url=null;
-  try{ const r=await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/"+encodeURIComponent(w)); if(r.ok){ const d=await r.json(); const all=[]; (d||[]).forEach(e=>(e.phonetics||[]).forEach(p=>{ if(p.audio) all.push(p.audio); })); const pref=S.accent==="us" ? "-us." : "-uk."; url=all.find(u=>u.includes(pref)) || all[0] || null; } }catch(e){}
-  dictCache[w]=url; return url;
+let dictWhy="";
+async function dictUrls(w){
+  w=String(w).toLowerCase(); if(/\s/.test(w)){ dictWhy="词组没有真人录音"; return []; } if(w in dictCache){ dictWhy=dictCache[w].why; return dictCache[w].urls; }
+  let urls=[], why="";
+  try{ const r=await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/"+encodeURIComponent(w));
+    if(r.ok){ const d=await r.json(); const all=[]; (d||[]).forEach(e=>(e.phonetics||[]).forEach(p=>{ if(p.audio && !all.includes(p.audio)) all.push(p.audio); }));
+      const pref=S.accent==="us" ? "-us." : "-uk."; urls=all.filter(u=>u.includes(pref)).concat(all.filter(u=>!u.includes(pref))); if(!urls.length) why="词典里这个词没有录音"; }
+    else why = r.status===404 ? "词典里没有这个词" : "词典接口返回 "+r.status;
+  }catch(e){ why="连不上真人录音的词典"; }
+  dictCache[w]={urls, why}; dictWhy=why; return urls;
 }
+async function dictUrl(w){ const u=await dictUrls(w); return u[0]||null; }
 /* fetch the sound for upcoming words ahead of time, so a tap plays at once */
 const PRE=new Map(); let ydCors=null, preQ=[], preRunning=0;
 function srcFor(w){ return (S.pron==="dict" && !/\s/.test(w)) ? "dict" : "youdao"; }
@@ -669,9 +675,14 @@ function ydSpeak(text){
     const fails=[];
     for(const s of order){
       if(seq!==pronSeq) return;
-      try{ const url = PRE.get(srcKey(s,text)) || (s==="dict" ? await dictUrl(text) : SRC_URL[s](text)); if(!url){ fails.push(SRC_NAME[s]+"没有这个词"); continue; }
-        await playUrl(url, seq); setSrcMsg("刚才的发音来自："+SRC_NAME[s]+(fails.length?"（"+fails.join("，")+"）":"")); return;
-      }catch(e){ fails.push(SRC_NAME[s]+"加载失败"); }
+      let cands=[]; const pre=PRE.get(srcKey(s,text));
+      if(pre) cands.push(pre);
+      if(s==="dict"){ (await dictUrls(text)).forEach(u=>cands.push(u)); if(!cands.length){ fails.push("真人录音："+dictWhy); continue; } }
+      else cands.push(SRC_URL[s](text));
+      let ok=false, why="";
+      for(const url of cands){ if(seq!==pronSeq) return; try{ await playUrl(url, seq); ok=true; break; }catch(e){ why = e && e.message==="timeout" ? "超时" : (AU.error ? "播放失败（错误码 "+AU.error.code+"）" : (e && e.name ? e.name : "播放失败")); } }
+      if(ok){ setSrcMsg("刚才「"+text+"」的发音来自："+SRC_NAME[s]+(fails.length?"（"+fails.join("，")+"）":"")); return; }
+      fails.push(SRC_NAME[s]+"："+why);
     }
     if(seq!==pronSeq) return;
     setSrcMsg("这次没有发音："+fails.join("，")+"。请检查网络后再点一次");
@@ -869,8 +880,8 @@ function syncSettingsUI(){
 }
 document.querySelectorAll("[data-flt]").forEach(b=>b.addEventListener("click", ()=>{ reorder(()=>{ S.filter=+b.dataset.flt; }); syncSettingsUI(); }));
 $("voiceRefresh").addEventListener("click", ()=>{ loadVoices(); fillVoicePick(); setTimeout(()=>{ loadVoices(); fillVoicePick(); }, 800); });
-$("pronSel").addEventListener("change", e=>{ S.pron=e.target.value; persist(); speak("pronunciation"); });
-$("pronTest").addEventListener("click", ()=>speak("pronunciation"));
+$("pronSel").addEventListener("change", e=>{ S.pron=e.target.value; persist(); speak("hello"); });
+$("pronTest").addEventListener("click", ()=>{ const w=(seq && seq.length) ? W[seq[S.pos]][0] : "hello"; speak(/\s/.test(w) ? "hello" : w); });
 $("dlBtn").addEventListener("click", ()=>{ if($("dlBtn").textContent==="停止"){ dlRun++; $("dlBtn").textContent="开始下载"; $("dlMsg").textContent+="（已停止）"; return; } bulkDownload($("dlScope").value); });
 $("expBtn").addEventListener("click", ()=>{ persist(); const blob=new Blob([JSON.stringify(S)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="ielts-progress-"+today()+".json"; document.body.appendChild(a); a.click(); a.remove(); });
 $("impIn").addEventListener("change", async e=>{ const f=e.target.files&&e.target.files[0]; if(!f) return; try{ const o=JSON.parse(await f.text()); if(!o || typeof o!=="object" || !("round" in o)) throw 0; if(!confirm("用这个文件里的进度替换这台设备上的进度？")) return; localStorage.setItem(LKEY, JSON.stringify(o)); location.reload(); }catch(err){ alert("这个文件不是导出的进度文件。"); } e.target.value=""; });
