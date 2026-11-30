@@ -6,7 +6,7 @@
 <title>雅思单词速刷（网页版）</title>
 <link rel="manifest" href="manifest.json">
 <link rel="preconnect" href="https://dict.youdao.com" crossorigin>
-<link rel="preconnect" href="https://api.dictionaryapi.dev" crossorigin>
+<link rel="preconnect" href="https://ssl.gstatic.com" crossorigin>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -337,7 +337,7 @@ button{ font:inherit; color:inherit; cursor:pointer; }
     <div class="row"><label>音标和发音</label><span class="seg"><button type="button" data-acc="uk">英音</button><button type="button" data-acc="us">美音</button></span></div>
     <div class="row" style="flex-wrap:wrap"><label for="voicePick">指定发音人<small>列出这台设备、这个浏览器能用的英文语音；名字里带 Natural 或 Online 的通常最自然。选「自动」则按男声设置自动挑</small></label><select id="voicePick" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px;max-width:100%"></select><button type="button" class="iconbtn" id="voiceRefresh" style="margin-left:6px">刷新列表</button><small id="voiceCount" style="display:block;width:100%;color:var(--muted)"></small></div>
     <div class="row"><label for="maleIn">男声<small>优先用设备上的英文男声（比如 Daniel、George、Google UK English Male）；设备上没有男声时，用 Claude 的「浑厚」声音</small></label><input type="checkbox" id="maleIn"></div>
-    <div class="row" style="flex-wrap:wrap"><label for="pronSel">发音来源<small>只用有道和真人录音，都需要联网；选的那个失败时会自动换另一个。「真人录音」来自免费英文词典，只有单词，词组和例句会用有道</small></label><select id="pronSel" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="youdao">有道</option><option value="dict">真人录音</option></select><button type="button" class="iconbtn" id="pronTest" style="margin-left:6px">试听</button><small id="srcMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
+    <div class="row" style="flex-wrap:wrap"><label for="pronSel">发音来源<small>只用有道和真人录音，都需要联网；选的那个失败时会自动换另一个。「真人录音」是牛津词典的真人发音，从谷歌在欧洲的服务器加载，速度快；只有单词，没有的词和词组、例句会用有道</small></label><select id="pronSel" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="youdao">有道</option><option value="dict">真人录音（牛津）</option></select><button type="button" class="iconbtn" id="pronTest" style="margin-left:6px">试听</button><small id="srcMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
     <div class="row" style="flex-wrap:wrap"><label for="dlScope">下载发音到手机<small>下载后点单词马上就响，没网也能听。平时打开一章也会自动下载这一章，这里可以一次多下一些</small></label><span><select id="dlScope" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="ch">小说当前这一章</option><option value="ch10">小说接下来 10 章</option><option value="book">小说剩下的全部章节</option><option value="list">全部要背的词</option></select> <button type="button" class="iconbtn" id="dlBtn">开始下载</button></span><small id="dlMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
     <div class="row" style="flex-wrap:wrap"><label>进度备份<small>网页版的进度只存在这台设备的这个浏览器里。换设备时，先在旧设备导出，再在新设备导入</small></label><span><button type="button" class="iconbtn" id="expBtn">导出进度</button> <label class="iconbtn" style="cursor:pointer">导入进度<input type="file" id="impIn" accept=".json,application/json" hidden></label></span></div>
     <div class="row" id="engineRow" style="display:none"><label>发音引擎</label><span class="seg"><button type="button" data-eng="claude">Claude 真人声</button><button type="button" data-eng="sys">系统语音</button></span></div>
@@ -603,15 +603,15 @@ function playUrl(url, seq){ return new Promise((res,rej)=>{
 }); }
 const dictCache={};
 let dictWhy="";
+/* human recordings (Oxford, served from Google's static CDN as mp3, which iPhone plays) */
 async function dictUrls(w){
-  w=String(w).toLowerCase(); if(/\s/.test(w)){ dictWhy="词组没有真人录音"; return []; } if(w in dictCache){ dictWhy=dictCache[w].why; return dictCache[w].urls; }
-  let urls=[], why="";
-  try{ const r=await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/"+encodeURIComponent(w));
-    if(r.ok){ const d=await r.json(); const all=[]; (d||[]).forEach(e=>(e.phonetics||[]).forEach(p=>{ if(p.audio && !all.includes(p.audio)) all.push(p.audio); }));
-      const pref=S.accent==="us" ? "-us." : "-uk."; urls=all.filter(u=>u.includes(pref)).concat(all.filter(u=>!u.includes(pref))); if(!urls.length) why="词典里这个词没有录音"; }
-    else why = r.status===404 ? "词典里没有这个词" : "词典接口返回 "+r.status;
-  }catch(e){ why="连不上真人录音的词典"; }
-  dictCache[w]={urls, why}; dictWhy=why; return urls;
+  w=String(w).toLowerCase().trim();
+  if(/\s/.test(w)){ dictWhy="词组没有真人录音"; return []; }
+  if(!/^[a-z][a-z'\-]*$/.test(w)){ dictWhy="这个词没有真人录音"; return []; }
+  dictWhy="这个词没有真人录音";
+  const a = S.accent==="us" ? "us" : "gb", b = a==="us" ? "gb" : "us", q=encodeURIComponent(w);
+  const base="https://ssl.gstatic.com/dictionary/static/sounds/";
+  return [base+"20200429/"+q+"--_"+a+"_1.mp3", base+"oxford/"+q+"--_"+a+"_1.mp3", base+"20200429/"+q+"--_"+a+"_2.mp3", base+"20200429/"+q+"--_"+b+"_1.mp3"];
 }
 async function dictUrl(w){ const u=await dictUrls(w); return u[0]||null; }
 /* fetch the sound for upcoming words ahead of time, so a tap plays at once */
@@ -630,7 +630,16 @@ async function fetchAudioBlob(url){
 async function prepare(w,s){
   const k=srcKey(s,w); if(PRE.has(k)) return PRE.get(k);
   prepWhy="";
-  const url = s==="dict" ? await dictUrl(w) : SRC_URL[s](w);
+  if(s==="dict"){
+    const cands=await dictUrls(w); let ou=null;
+    if(!cands.length){ prepWhy=dictWhy; PRE.set(k,null); return null; }
+    for(const u of cands){ ou=await fetchAudioBlob(u); if(ou) break; if(/不允许/.test(prepWhy)) break; }
+    if(!ou && !prepWhy) prepWhy=dictWhy;
+    if(!ou && /不允许/.test(prepWhy)){ PRE.delete(k); return null; } /* can't store, but may still play online */
+    if(!ou && /返回 404/.test(prepWhy)) prepWhy="这个词没有真人录音";
+    PRE.set(k,ou); return ou;
+  }
+  const url = SRC_URL[s](w);
   if(!url){ prepWhy = s==="dict" ? dictWhy : "没有地址"; PRE.set(k,null); return null; }
   let ou=null;
   if(!(s==="youdao" && ydCors===false)){ ou=await fetchAudioBlob(url); if(s==="youdao" && ydCors===null) ydCors=!!ou; }
