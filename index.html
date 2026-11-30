@@ -618,18 +618,20 @@ async function dictUrl(w){ const u=await dictUrls(w); return u[0]||null; }
 const PRE=new Map(); let ydCors=null, preQ=[], preRunning=0;
 function srcFor(w){ return (S.pron==="dict" && !/\s/.test(w)) ? "dict" : "youdao"; }
 function srcKey(s,w){ return s+"|"+(S.accent==="us"?"us":"uk")+"|"+String(w).toLowerCase(); }
+let prepWhy="";
 async function fetchAudioBlob(url){
   try{
     let c=null; try{ c=await caches.open("vocab-audio"); }catch(e){}
     let r = c ? await c.match(url) : null;
-    if(!r){ r=await fetch(url,{mode:"cors"}); if(!r.ok) return null; if(c){ try{ await c.put(url, r.clone()); }catch(e){} } }
-    const b=await r.blob(); return b.size ? URL.createObjectURL(b) : null;
-  }catch(e){ return null; }
+    if(!r){ r=await fetch(url,{mode:"cors"}); if(!r.ok){ prepWhy="录音文件返回 "+r.status; return null; } if(c){ try{ await c.put(url, r.clone()); }catch(e){ prepWhy="手机存储空间不允许保存"; } } }
+    const b=await r.blob(); if(!b.size){ prepWhy="录音文件是空的"; return null; } return URL.createObjectURL(b);
+  }catch(e){ prepWhy="录音网站不允许网页保存（或网络中断）"; return null; }
 }
 async function prepare(w,s){
   const k=srcKey(s,w); if(PRE.has(k)) return PRE.get(k);
+  prepWhy="";
   const url = s==="dict" ? await dictUrl(w) : SRC_URL[s](w);
-  if(!url){ PRE.set(k,null); return null; }
+  if(!url){ prepWhy = s==="dict" ? dictWhy : "没有地址"; PRE.set(k,null); return null; }
   let ou=null;
   if(!(s==="youdao" && ydCors===false)){ ou=await fetchAudioBlob(url); if(s==="youdao" && ydCors===null) ydCors=!!ou; }
   if(!ou && s==="youdao"){ try{ fetch(url,{mode:"no-cors"}).catch(()=>{}); }catch(e){} } /* at least warm the browser cache */
@@ -656,15 +658,17 @@ async function bulkDownload(scope){
   const seen=new Set(), items=[];
   gatherWords(scope).forEach(w=>{ const lw=String(w).toLowerCase(); if(!w || seen.has(lw)) return; seen.add(lw); items.push(w); });
   if(!items.length){ msg.textContent = scope==="list" ? "没有要下载的词。" : "请先在「原著」里导入小说。"; return; }
-  let done=0, saved=0, net=0, i=0;
+  let done=0, saved=0, net=0, i=0; const whys={};
   $("dlBtn").textContent="停止";
   const worker=async()=>{ while(run===dlRun && i<items.length){ const w=items[i++]; const s=srcFor(w); const k=srcKey(s,w);
-      let r = PRE.has(k) ? PRE.get(k) : (s==="youdao" && ydCors===false) ? null : await prepare(w,s); if(r) saved++; else net++; done++;
+      let r; if(PRE.has(k)){ r=PRE.get(k); if(!r) prepWhy="之前已经试过，没能保存"; } else if(s==="youdao" && ydCors===false){ r=null; prepWhy="有道的声音不允许网页保存"; } else r=await prepare(w,s);
+      if(r) saved++; else { net++; const y=(s==="dict"?"真人录音：":"有道：")+(prepWhy||"原因不明"); whys[y]=(whys[y]||0)+1; } done++;
       if(done%10===0 || done===items.length) msg.textContent="已处理 "+done+" / "+items.length+"：存到手机 "+saved+" 个"+(net?"，"+net+" 个只能在线播放":""); } };
   await Promise.all([worker(),worker(),worker(),worker(),worker(),worker()]);
   if(run!==dlRun) return;
   $("dlBtn").textContent="开始下载";
-  msg.textContent="完成："+items.length+" 个词，存到手机 "+saved+" 个"+(net? "，"+net+" 个只能在线播放"+(S.pron!=="dict" && ydCors===false ? "（有道的声音不允许网页保存；想全部离线可以把发音来源换成「真人录音」再下载）" : "（这些词没有真人录音，播放时会在线用有道）") : "")+"。";
+  const top=Object.entries(whys).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([y,n])=>y+" "+n+" 个").join("；");
+  msg.textContent="完成："+items.length+" 个词，存到手机 "+saved+" 个"+(net? "，"+net+" 个只能在线播放。原因："+top : "")+"。";
 }
 function ydSpeak(text){
   const src = S.pron==="dict" ? "dict" : "youdao";
