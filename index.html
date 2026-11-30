@@ -338,6 +338,7 @@ button{ font:inherit; color:inherit; cursor:pointer; }
     <div class="row" style="flex-wrap:wrap"><label for="voicePick">指定发音人<small>列出这台设备、这个浏览器能用的英文语音；名字里带 Natural 或 Online 的通常最自然。选「自动」则按男声设置自动挑</small></label><select id="voicePick" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px;max-width:100%"></select><button type="button" class="iconbtn" id="voiceRefresh" style="margin-left:6px">刷新列表</button><small id="voiceCount" style="display:block;width:100%;color:var(--muted)"></small></div>
     <div class="row"><label for="maleIn">男声<small>优先用设备上的英文男声（比如 Daniel、George、Google UK English Male）；设备上没有男声时，用 Claude 的「浑厚」声音</small></label><input type="checkbox" id="maleIn"></div>
     <div class="row" style="flex-wrap:wrap"><label for="pronSel">发音来源<small>只用有道和真人录音，都需要联网；选的那个失败时会自动换另一个。「真人录音」来自免费英文词典，只有单词，词组和例句会用有道</small></label><select id="pronSel" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="youdao">有道</option><option value="dict">真人录音</option></select><button type="button" class="iconbtn" id="pronTest" style="margin-left:6px">试听</button><small id="srcMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
+    <div class="row" style="flex-wrap:wrap"><label for="dlScope">下载发音到手机<small>下载后点单词马上就响，没网也能听。平时打开一章也会自动下载这一章，这里可以一次多下一些</small></label><span><select id="dlScope" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="ch">小说当前这一章</option><option value="ch10">小说接下来 10 章</option><option value="book">小说剩下的全部章节</option><option value="list">全部要背的词</option></select> <button type="button" class="iconbtn" id="dlBtn">开始下载</button></span><small id="dlMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
     <div class="row" style="flex-wrap:wrap"><label>进度备份<small>网页版的进度只存在这台设备的这个浏览器里。换设备时，先在旧设备导出，再在新设备导入</small></label><span><button type="button" class="iconbtn" id="expBtn">导出进度</button> <label class="iconbtn" style="cursor:pointer">导入进度<input type="file" id="impIn" accept=".json,application/json" hidden></label></span></div>
     <div class="row" id="engineRow" style="display:none"><label>发音引擎</label><span class="seg"><button type="button" data-eng="claude">Claude 真人声</button><button type="button" data-eng="sys">系统语音</button></span></div>
     <div class="row" id="voiceRow" style="display:none"><label>声音</label><span class="seg"><button type="button" data-voice="airy">明亮</button><button type="button" data-voice="buttery">温暖</button><button type="button" data-voice="rounded">浑厚</button><button type="button" data-voice="glassy">清脆</button></span></div>
@@ -635,6 +636,30 @@ function queuePrefetch(words){
   pump();
 }
 function pump(){ while(preRunning<4 && preQ.length){ const [w,s]=preQ.shift(); preRunning++; prepare(w,s).finally(()=>{ preRunning--; pump(); }); } }
+let dlRun=0;
+function gatherWords(scope){
+  const out=[];
+  if(scope==="list"){ seq.forEach(i=>out.push(W[i][0])); return out; }
+  if(typeof BP==="undefined" || !BP || !BK) return out;
+  const st=(S.ych==null?BP.start:S.ych), end = scope==="ch" ? st : scope==="ch10" ? Math.min(BK.chapters.length-1, st+9) : BK.chapters.length-1;
+  for(let c=st;c<=end;c++) (BP.hits[c]||[]).forEach(h=>out.push(h.nv!=null ? NVOC[h.nv][1] : W[h.id][0]));
+  return out;
+}
+async function bulkDownload(scope){
+  const run=++dlRun, msg=$("dlMsg");
+  const seen=new Set(), items=[];
+  gatherWords(scope).forEach(w=>{ const lw=String(w).toLowerCase(); if(!w || seen.has(lw)) return; seen.add(lw); items.push(w); });
+  if(!items.length){ msg.textContent = scope==="list" ? "没有要下载的词。" : "请先在「原著」里导入小说。"; return; }
+  let done=0, saved=0, net=0, i=0;
+  $("dlBtn").textContent="停止";
+  const worker=async()=>{ while(run===dlRun && i<items.length){ const w=items[i++]; const s=srcFor(w); const k=srcKey(s,w);
+      let r = PRE.has(k) ? PRE.get(k) : (s==="youdao" && ydCors===false) ? null : await prepare(w,s); if(r) saved++; else net++; done++;
+      if(done%10===0 || done===items.length) msg.textContent="已处理 "+done+" / "+items.length+"：存到手机 "+saved+" 个"+(net?"，"+net+" 个只能在线播放":""); } };
+  await Promise.all([worker(),worker(),worker(),worker(),worker(),worker()]);
+  if(run!==dlRun) return;
+  $("dlBtn").textContent="开始下载";
+  msg.textContent="完成："+items.length+" 个词，存到手机 "+saved+" 个"+(net? "，"+net+" 个只能在线播放"+(S.pron!=="dict" && ydCors===false ? "（有道的声音不允许网页保存；想全部离线可以把发音来源换成「真人录音」再下载）" : "（这些词没有真人录音，播放时会在线用有道）") : "")+"。";
+}
 function ydSpeak(text){
   const src = S.pron==="dict" ? "dict" : "youdao";
   try{ speechSynthesis.cancel(); }catch(e){}
@@ -846,6 +871,7 @@ document.querySelectorAll("[data-flt]").forEach(b=>b.addEventListener("click", (
 $("voiceRefresh").addEventListener("click", ()=>{ loadVoices(); fillVoicePick(); setTimeout(()=>{ loadVoices(); fillVoicePick(); }, 800); });
 $("pronSel").addEventListener("change", e=>{ S.pron=e.target.value; persist(); speak("pronunciation"); });
 $("pronTest").addEventListener("click", ()=>speak("pronunciation"));
+$("dlBtn").addEventListener("click", ()=>{ if($("dlBtn").textContent==="停止"){ dlRun++; $("dlBtn").textContent="开始下载"; $("dlMsg").textContent+="（已停止）"; return; } bulkDownload($("dlScope").value); });
 $("expBtn").addEventListener("click", ()=>{ persist(); const blob=new Blob([JSON.stringify(S)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="ielts-progress-"+today()+".json"; document.body.appendChild(a); a.click(); a.remove(); });
 $("impIn").addEventListener("change", async e=>{ const f=e.target.files&&e.target.files[0]; if(!f) return; try{ const o=JSON.parse(await f.text()); if(!o || typeof o!=="object" || !("round" in o)) throw 0; if(!confirm("用这个文件里的进度替换这台设备上的进度？")) return; localStorage.setItem(LKEY, JSON.stringify(o)); location.reload(); }catch(err){ alert("这个文件不是导出的进度文件。"); } e.target.value=""; });
 $("voicePick").addEventListener("change", e=>{ S.voiceName=e.target.value||""; persist(); speak("pronunciation"); });
