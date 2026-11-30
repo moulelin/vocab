@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>雅思单词速刷（网页版）</title>
 <link rel="manifest" href="manifest.json">
+<link rel="preconnect" href="https://dict.youdao.com" crossorigin>
+<link rel="preconnect" href="https://api.dictionaryapi.dev" crossorigin>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -605,6 +607,34 @@ async function dictUrl(w){
   try{ const r=await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/"+encodeURIComponent(w)); if(r.ok){ const d=await r.json(); const all=[]; (d||[]).forEach(e=>(e.phonetics||[]).forEach(p=>{ if(p.audio) all.push(p.audio); })); const pref=S.accent==="us" ? "-us." : "-uk."; url=all.find(u=>u.includes(pref)) || all[0] || null; } }catch(e){}
   dictCache[w]=url; return url;
 }
+/* fetch the sound for upcoming words ahead of time, so a tap plays at once */
+const PRE=new Map(); let ydCors=null, preQ=[], preRunning=0;
+function srcFor(w){ return (S.pron==="dict" && !/\s/.test(w)) ? "dict" : "youdao"; }
+function srcKey(s,w){ return s+"|"+(S.accent==="us"?"us":"uk")+"|"+String(w).toLowerCase(); }
+async function fetchAudioBlob(url){
+  try{
+    let c=null; try{ c=await caches.open("vocab-audio"); }catch(e){}
+    let r = c ? await c.match(url) : null;
+    if(!r){ r=await fetch(url,{mode:"cors"}); if(!r.ok) return null; if(c){ try{ await c.put(url, r.clone()); }catch(e){} } }
+    const b=await r.blob(); return b.size ? URL.createObjectURL(b) : null;
+  }catch(e){ return null; }
+}
+async function prepare(w,s){
+  const k=srcKey(s,w); if(PRE.has(k)) return PRE.get(k);
+  const url = s==="dict" ? await dictUrl(w) : SRC_URL[s](w);
+  if(!url){ PRE.set(k,null); return null; }
+  let ou=null;
+  if(!(s==="youdao" && ydCors===false)){ ou=await fetchAudioBlob(url); if(s==="youdao" && ydCors===null) ydCors=!!ou; }
+  if(!ou && s==="youdao"){ try{ fetch(url,{mode:"no-cors"}).catch(()=>{}); }catch(e){} } /* at least warm the browser cache */
+  PRE.set(k,ou); /* null means "browser cache warmed, play from the network URL" */
+  return ou;
+}
+function queuePrefetch(words){
+  const seen=new Set(); preQ=[];
+  for(const w of words){ if(!w) continue; const lw=String(w).toLowerCase(); if(seen.has(lw)) continue; seen.add(lw); const s=srcFor(w); if(!PRE.has(srcKey(s,w))) preQ.push([w,s]); if(preQ.length>=250) break; }
+  pump();
+}
+function pump(){ while(preRunning<4 && preQ.length){ const [w,s]=preQ.shift(); preRunning++; prepare(w,s).finally(()=>{ preRunning--; pump(); }); } }
 function ydSpeak(text){
   const src = S.pron==="dict" ? "dict" : "youdao";
   try{ speechSynthesis.cancel(); }catch(e){}
@@ -614,7 +644,7 @@ function ydSpeak(text){
     const fails=[];
     for(const s of order){
       if(seq!==pronSeq) return;
-      try{ const url = s==="dict" ? await dictUrl(text) : SRC_URL[s](text); if(!url){ fails.push(SRC_NAME[s]+"没有这个词"); continue; }
+      try{ const url = PRE.get(srcKey(s,text)) || (s==="dict" ? await dictUrl(text) : SRC_URL[s](text)); if(!url){ fails.push(SRC_NAME[s]+"没有这个词"); continue; }
         await playUrl(url, seq); setSrcMsg("刚才的发音来自："+SRC_NAME[s]+(fails.length?"（"+fails.join("，")+"）":"")); return;
       }catch(e){ fails.push(SRC_NAME[s]+"加载失败"); }
     }
@@ -702,6 +732,7 @@ function render(newCard){
   $("markCount").textContent = marked.size;
   $("knownBtn").disabled = seq.length<=1;
   renderNumbers();
+  if(newCard){ try{ queuePrefetch(seq.slice(S.pos, S.pos+20).map(i=>W[i][0])); }catch(e){} }
   if(newCard && S.auto && S.mode==="card" && !zhFirst) speak(w[0]);
   if(!newCard && revealed && zhFirst && S.auto && S.mode==="card" && !render._said){ render._said=id; speak(w[0]); }
   if(newCard) render._said=null;
@@ -1398,6 +1429,7 @@ function renderBook(){
   $("bookCh").innerHTML=BK.chapters.slice(st).map((c,k)=>'<option value="'+(st+k)+'"'+(st+k===S.ych?" selected":"")+'>'+esc(c.title)+'</option>').join("");
   document.querySelectorAll("[data-bm]").forEach(b=>b.setAttribute("aria-pressed", b.dataset.bm===bkMode?"true":"false"));
   art.innerHTML=chapterHtml(S.ych);
+  try{ queuePrefetch([...art.querySelectorAll("[data-en]")].map(e=>e.dataset.en)); }catch(e){}
   $("nvCount").textContent=NVOC.length;
   if(BP.nvUse){ const order=NVOC.map((r,i)=>i).sort((a,b)=>(BP.nvUse[b]||0)-(BP.nvUse[a]||0)); $("nvUl").innerHTML=order.map(i=>'<li>'+esc(NVOC[i][0])+'<b data-say="'+esc(NVOC[i][1])+'">'+esc(NVOC[i][1])+'</b><small>'+(BP.nvUse[i]||0)+' 章</small></li>').join(""); }
   renderBookMsg(); if(!synBusy) setTimeout(synJob, 500);
@@ -1453,6 +1485,7 @@ function renderList(){
   ensureBatch();
   if(lvCur>=S.batch.length) lvCur=Math.max(0,S.batch.length-1);
   $("lv").innerHTML=S.batch.map(rowHtml).join("");
+  try{ const from=Math.max(0,lvCur-5); queuePrefetch(S.batch.slice(from, from+250).map(id=>W[id][0])); }catch(e){}
   updateLvHead();
 }
 function updateRow(n){ const li=$("lv").children[n]; if(li) li.outerHTML=rowHtml(S.batch[n],n); }
