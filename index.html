@@ -195,6 +195,7 @@ button{ font:inherit; color:inherit; cursor:pointer; }
 .lvr .ex{ display:block; font-size:.88rem; margin:3px 0 0; }
 .lvfoot{ display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:16px 0 4px; }
 .lvfoot p{ margin:0; color:var(--muted); font-size:.92rem; }
+.finish:disabled{ opacity:.5; }
 .finish{ border:1px solid var(--ink); background:var(--ink); color:var(--surface); border-radius:10px; padding:12px 18px; font-weight:600; }
 @media (max-width:620px){
   .lvr{ flex-wrap:wrap; gap:6px 10px; padding:10px 12px; }
@@ -288,6 +289,7 @@ button{ font:inherit; color:inherit; cursor:pointer; }
       <p class="bklegend">下划线：橙色实线是第一次出现的要背的词，绿色是隔几章再出现的复习，灰色虚线是常用高级词，紫色点线是这本小说里值得记住的说法，带框的小卡片是这本书里找不到对应说法的要背的词（绿框是它们隔几章再出现的复习），插在段落末尾。</p>
       <div class="bkrow"><button type="button" class="iconbtn" id="bookPrev">上一章</button><select id="bookCh" aria-label="章节"></select><button type="button" class="iconbtn" id="bookNext">下一章</button></div>
       <article class="story" id="bookArt"></article>
+      <div class="lvfoot"><button type="button" class="iconbtn" id="bookPrev2">上一章</button><button type="button" class="finish" id="bookNext2">下一章</button></div>
     </div>
   </section>
 
@@ -1487,6 +1489,8 @@ function renderBook(){
   renderBookMsg(); if(!synBusy) setTimeout(synJob, 500);
   if(S.ych===st && BP.off>0 && S.ymarkSeen!==BP.made){ S.ymarkSeen=BP.made; persist(); requestAnimationFrame(()=>{ const m=$("bookMark"); if(m) m.scrollIntoView({block:"center"}); }); }
   $("bookPrev").disabled = S.ych<=st; $("bookNext").disabled = S.ych>=total-1;
+  $("bookPrev2").disabled = S.ych<=st; $("bookNext2").disabled = S.ych>=total-1;
+  $("bookNext2").textContent = S.ych>=total-1 ? "已经是最后一章" : "下一章：" + BK.chapters[S.ych+1].title;
 }
 function bookGo(c){ act(); S.ych=c; bkShown.clear(); persist(); renderBook(); $("bookMain").scrollIntoView({block:"start"}); }
 $("bookFile").addEventListener("change", e=>{ const f=e.target.files && e.target.files[0]; if(f) importFile(f); e.target.value=""; });
@@ -1503,6 +1507,8 @@ $("bookReplan").addEventListener("click", ()=>{ if(!confirm("按你现在要背�
 $("bookCh").addEventListener("change", e=>bookGo(+e.target.value));
 $("bookPrev").addEventListener("click", ()=>bookGo(S.ych-1));
 $("bookNext").addEventListener("click", ()=>bookGo(S.ych+1));
+$("bookPrev2").addEventListener("click", ()=>bookGo(S.ych-1));
+$("bookNext2").addEventListener("click", ()=>bookGo(S.ych+1));
 document.querySelectorAll("[data-bm]").forEach(b=>b.addEventListener("click", ()=>{ act(); bkMode=b.dataset.bm; bkShown.clear(); renderBook(); }));
 $("nvUl").addEventListener("click", e=>{ const b=e.target.closest("[data-say]"); if(b){ act(); speak(b.dataset.say); } });
 $("bookArt").addEventListener("click", e=>{
