@@ -335,7 +335,7 @@ button{ font:inherit; color:inherit; cursor:pointer; }
     <div class="row"><label>音标和发音</label><span class="seg"><button type="button" data-acc="uk">英音</button><button type="button" data-acc="us">美音</button></span></div>
     <div class="row" style="flex-wrap:wrap"><label for="voicePick">指定发音人<small>列出这台设备、这个浏览器能用的英文语音；名字里带 Natural 或 Online 的通常最自然。选「自动」则按男声设置自动挑</small></label><select id="voicePick" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px;max-width:100%"></select><button type="button" class="iconbtn" id="voiceRefresh" style="margin-left:6px">刷新列表</button><small id="voiceCount" style="display:block;width:100%;color:var(--muted)"></small></div>
     <div class="row"><label for="maleIn">男声<small>优先用设备上的英文男声（比如 Daniel、George、Google UK English Male）；设备上没有男声时，用 Claude 的「浑厚」声音</small></label><input type="checkbox" id="maleIn"></div>
-    <div class="row" style="flex-wrap:wrap"><label for="pronSel">发音来源<small>在线发音需要联网；选的来源失败时会自动换下一个，最后才用设备语音。「真人录音」来自免费英文词典，只有单词、没有词组</small></label><select id="pronSel" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="youdao">有道</option><option value="dict">真人录音</option><option value="google">谷歌</option><option value="device">设备语音</option></select><button type="button" class="iconbtn" id="pronTest" style="margin-left:6px">试听</button><small id="srcMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
+    <div class="row" style="flex-wrap:wrap"><label for="pronSel">发音来源<small>只用有道和真人录音，都需要联网；选的那个失败时会自动换另一个。「真人录音」来自免费英文词典，只有单词，词组和例句会用有道</small></label><select id="pronSel" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="youdao">有道</option><option value="dict">真人录音</option></select><button type="button" class="iconbtn" id="pronTest" style="margin-left:6px">试听</button><small id="srcMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
     <div class="row" style="flex-wrap:wrap"><label>进度备份<small>网页版的进度只存在这台设备的这个浏览器里。换设备时，先在旧设备导出，再在新设备导入</small></label><span><button type="button" class="iconbtn" id="expBtn">导出进度</button> <label class="iconbtn" style="cursor:pointer">导入进度<input type="file" id="impIn" accept=".json,application/json" hidden></label></span></div>
     <div class="row" id="engineRow" style="display:none"><label>发音引擎</label><span class="seg"><button type="button" data-eng="claude">Claude 真人声</button><button type="button" data-eng="sys">系统语音</button></span></div>
     <div class="row" id="voiceRow" style="display:none"><label>声音</label><span class="seg"><button type="button" data-voice="airy">明亮</button><button type="button" data-voice="buttery">温暖</button><button type="button" data-voice="rounded">浑厚</button><button type="button" data-voice="glassy">清脆</button></span></div>
@@ -606,11 +606,10 @@ async function dictUrl(w){
   dictCache[w]=url; return url;
 }
 function ydSpeak(text){
-  const src=S.pron||"youdao";
-  if(src==="device" || ydBusyFallback) return false;
+  const src = S.pron==="dict" ? "dict" : "youdao";
   try{ speechSynthesis.cancel(); }catch(e){}
   const seq=++pronSeq;
-  const order = src==="dict" ? ["dict","youdao","google"] : src==="google" ? ["google","youdao"] : ["youdao","google"];
+  const order = src==="dict" ? ["dict","youdao"] : ["youdao","dict"];
   (async()=>{
     const fails=[];
     for(const s of order){
@@ -620,13 +619,12 @@ function ydSpeak(text){
       }catch(e){ fails.push(SRC_NAME[s]+"加载失败"); }
     }
     if(seq!==pronSeq) return;
-    setSrcMsg("在线发音都没成功（"+fails.join("，")+"），这次用的是设备语音");
-    ydBusyFallback=true; try{ speak(text); } finally { ydBusyFallback=false; }
+    setSrcMsg("这次没有发音："+fails.join("，")+"。请检查网络后再点一次");
   })();
   return true;
 }
 function speak(text){
-  if(ydSpeak(text)) return;
+  ydSpeak(text); return;
   if(maleFirst(text)) return;
   if(tts && S.engine!=="sys"){
     try{ if("speechSynthesis" in window) speechSynthesis.cancel(); }catch(e){}
@@ -643,7 +641,7 @@ function speak(text){
 /* example sentence: only on click of its own button, read once */
 function speakExample(ex){
   if(!ex) return;
-  if(ydSpeak(ex)) return;
+  ydSpeak(ex); return;
   if(maleFirst(ex)) return;
   if(tts && S.engine!=="sys"){
     try{ if("speechSynthesis" in window) speechSynthesis.cancel(); }catch(e){}
@@ -802,7 +800,9 @@ function fillVoicePick(){
   const vc=document.getElementById("voiceCount"); if(vc) vc.textContent="这个浏览器现在能用的英文语音：" + en.length + " 个" + (en.length ? "" : "（可能还在加载，点「刷新列表」再看）");
 }
 function syncSettingsUI(){
-  { const y=document.getElementById("pronSel"); if(y) y.value=S.pron||"youdao"; }
+  { const y=document.getElementById("pronSel"); if(y) y.value = S.pron==="dict" ? "dict" : "youdao"; }
+  ["voicePick","maleIn"].forEach(id=>{ const el=document.getElementById(id); const row=el&&el.closest(".row"); if(row) row.style.display="none"; });
+  ["engineRow","voiceRow"].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.setProperty("display","none","important"); });
   fillVoicePick();
   { const a=document.getElementById("srcZhIn"), b=document.getElementById("srcMineIn"), c=document.getElementById("srcEnIn"); if(a) a.checked=S.srcZh!==false; if(b) b.checked=S.srcMine!==false; if(c) c.checked=S.srcEn===true; }
   const mi=document.getElementById("maleIn"); if(mi) mi.checked = S.male!==false;
