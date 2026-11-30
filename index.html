@@ -338,7 +338,7 @@ button{ font:inherit; color:inherit; cursor:pointer; }
     <div class="row" style="flex-wrap:wrap"><label for="voicePick">指定发音人<small>列出这台设备、这个浏览器能用的英文语音；名字里带 Natural 或 Online 的通常最自然。选「自动」则按男声设置自动挑</small></label><select id="voicePick" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px;max-width:100%"></select><button type="button" class="iconbtn" id="voiceRefresh" style="margin-left:6px">刷新列表</button><small id="voiceCount" style="display:block;width:100%;color:var(--muted)"></small></div>
     <div class="row"><label for="maleIn">男声<small>优先用设备上的英文男声（比如 Daniel、George、Google UK English Male）；设备上没有男声时，用 Claude 的「浑厚」声音</small></label><input type="checkbox" id="maleIn"></div>
     <div class="row" style="flex-wrap:wrap"><label for="pronSel">发音来源<small>只用有道和真人录音，都需要联网；选的那个失败时会自动换另一个。「真人录音」是牛津词典的真人发音，从谷歌在欧洲的服务器加载，速度快；只有单词，没有的词和词组、例句会用有道</small></label><select id="pronSel" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="youdao">有道</option><option value="dict">真人录音（牛津）</option></select><button type="button" class="iconbtn" id="pronTest" style="margin-left:6px">试听</button><small id="srcMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
-    <div class="row" style="flex-wrap:wrap"><label for="dlScope">下载发音到手机<small>下载后点单词马上就响，没网也能听。平时打开一章也会自动下载这一章，这里可以一次多下一些</small></label><span><select id="dlScope" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="ch">小说当前这一章</option><option value="ch10">小说接下来 10 章</option><option value="book">小说剩下的全部章节</option><option value="list">全部要背的词</option></select> <button type="button" class="iconbtn" id="dlBtn">开始下载</button></span><small id="dlMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
+    <div class="row" style="flex-wrap:wrap;display:none"><label for="dlScope">下载发音到手机<small>下载后点单词马上就响，没网也能听。平时打开一章也会自动下载这一章，这里可以一次多下一些</small></label><span><select id="dlScope" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px"><option value="ch">小说当前这一章</option><option value="ch10">小说接下来 10 章</option><option value="book">小说剩下的全部章节</option><option value="list">全部要背的词</option></select> <button type="button" class="iconbtn" id="dlBtn">开始下载</button></span><small id="dlMsg" style="display:block;width:100%;color:var(--muted)"></small></div>
     <div class="row" style="flex-wrap:wrap"><label>进度备份<small>网页版的进度只存在这台设备的这个浏览器里。换设备时，先在旧设备导出，再在新设备导入</small></label><span><button type="button" class="iconbtn" id="expBtn">导出进度</button> <label class="iconbtn" style="cursor:pointer">导入进度<input type="file" id="impIn" accept=".json,application/json" hidden></label></span></div>
     <div class="row" id="engineRow" style="display:none"><label>发音引擎</label><span class="seg"><button type="button" data-eng="claude">Claude 真人声</button><button type="button" data-eng="sys">系统语音</button></span></div>
     <div class="row" id="voiceRow" style="display:none"><label>声音</label><span class="seg"><button type="button" data-voice="airy">明亮</button><button type="button" data-voice="buttery">温暖</button><button type="button" data-voice="rounded">浑厚</button><button type="button" data-voice="glassy">清脆</button></span></div>
@@ -615,7 +615,7 @@ async function dictUrls(w){
 }
 async function dictUrl(w){ const u=await dictUrls(w); return u[0]||null; }
 /* fetch the sound for upcoming words ahead of time, so a tap plays at once */
-const PRE=new Map(); let ydCors=null, preQ=[], preRunning=0;
+const PRE=new Map(); let dictCors=null, ydCors=null, preQ=[], preRunning=0;
 function srcFor(w){ return (S.pron==="dict" && !/\s/.test(w)) ? "dict" : "youdao"; }
 function srcKey(s,w){ return s+"|"+(S.accent==="us"?"us":"uk")+"|"+String(w).toLowerCase(); }
 let prepWhy="";
@@ -633,9 +633,11 @@ async function prepare(w,s){
   if(s==="dict"){
     const cands=await dictUrls(w); let ou=null;
     if(!cands.length){ prepWhy=dictWhy; PRE.set(k,null); return null; }
+    if(dictCors===false){ try{ fetch(cands[0],{mode:"no-cors"}).catch(()=>{}); }catch(e){} PRE.set(k,null); return null; } /* warm the browser cache only */
     for(const u of cands){ ou=await fetchAudioBlob(u); if(ou) break; if(/不允许/.test(prepWhy)) break; }
     if(!ou && !prepWhy) prepWhy=dictWhy;
-    if(!ou && /不允许/.test(prepWhy)){ PRE.delete(k); return null; } /* can't store, but may still play online */
+    if(ou) dictCors=true;
+    if(!ou && /不允许/.test(prepWhy)){ dictCors=false; try{ fetch(cands[0],{mode:"no-cors"}).catch(()=>{}); }catch(e){} PRE.set(k,null); return null; }
     if(!ou && /返回 404/.test(prepWhy)) prepWhy="这个词没有真人录音";
     PRE.set(k,ou); return ou;
   }
